@@ -1,0 +1,17 @@
+# Godot 4 generated local cache
+godot_project/.godot/
+.godot/
+
+# Blender backup files
+*.blend1
+*.blend2
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# OS / Editor metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
