@@ -17,6 +17,7 @@ var is_dead: bool = false
 var is_chasing_player: bool = false
 var is_dying_true_form: bool = false
 var death_anim_time: float = 0.0
+var death_thud_played: bool = false
 var chase_time: float = 0.0
 
 var home_pos: Vector3 = Vector3.ZERO
@@ -263,6 +264,7 @@ func configure_for_night(night: int, new_spawn: Vector3 = Vector3.INF) -> void:
 	is_chasing_player = false
 	is_dying_true_form = false
 	death_anim_time = 0.0
+	death_thud_played = false
 	chase_time = 0.0
 	is_standing_upright = false
 	upright_blend = 0.0
@@ -398,19 +400,31 @@ func update_ai(delta: float, player_pos: Vector3, player_forward: Vector3,
 		changeling_pos: Vector3, all_sheep: Array[SheepAgent], lantern_on: bool,
 		is_zooming: bool = false, player_busy: bool = false, stove_lit: bool = false) -> void:
 
-	# --- TRUE FORM DEATH ANIMATION (Ending 1) ---
+	# --- TRUE FORM DEATH ANIMATION (Ending 1: Full-size corpse collapses flat to the floor!) ---
 	if is_dying_true_form:
 		death_anim_time += delta
 		if visual_root:
-			if death_anim_time < 1.3:
-				visual_root.rotation.z = sin(death_anim_time * 32.0) * 0.18
-				visual_root.rotation.x = sin(death_anim_time * 24.0) * 0.12
+			visual_root.scale = Vector3.ONE
+			if death_anim_time < 0.72:
+				var stag := clampf(death_anim_time / 0.25, 0.0, 1.0)
+				visual_root.rotation.x = lerpf(0.0, deg_to_rad(11.0), stag) + sin(death_anim_time * 30.0) * 0.10
+				visual_root.rotation.z = sin(death_anim_time * 34.0) * 0.13
+			elif death_anim_time < 1.80:
+				var t: float = clampf((death_anim_time - 0.72) / 1.08, 0.0, 1.0)
+				var fall: float = t * t
+				visual_root.rotation.x = lerpf(deg_to_rad(11.0), deg_to_rad(-87.0), fall)
+				visual_root.rotation.z = lerpf(0.0, deg_to_rad(14.0), t)
+				visual_root.position.y = lerpf(0.0, 0.20, fall)
 			else:
-				var t: float = clampf((death_anim_time - 1.3) / 1.4, 0.0, 1.0)
-				visual_root.rotation.x = lerpf(0.0, deg_to_rad(86.0), t)
-				visual_root.position.y = lerpf(0.0, 0.18, t)
-				var s: float = lerpf(1.0, 0.2, clampf((death_anim_time - 2.4) / 1.0, 0.0, 1.0))
-				visual_root.scale = Vector3(s, s, s)
+				if not death_thud_played:
+					death_thud_played = true
+					if audio_ref:
+						audio_ref.play_3d("door_slam", global_position, -2.0, 0.56)
+				var post := death_anim_time - 1.80
+				var bounce := sin(post * 18.0) * exp(-post * 10.0) * 0.035 if post < 0.45 else 0.0
+				visual_root.rotation.x = deg_to_rad(-87.0) + bounce
+				visual_root.rotation.z = deg_to_rad(14.0)
+				visual_root.position.y = 0.20 + absf(bounce) * 0.6
 		return
 
 	# --- TRUE FORM CHASE ACROSS BARN & SNOWY YARD (Ending 2 / Ending 4) ---
@@ -772,10 +786,12 @@ func trigger_true_form_death() -> void:
 	is_dead = true
 	is_dying_true_form = true
 	death_anim_time = 0.0
+	death_thud_played = false
 	_sync_model_visibility()
 	if visual_root:
 		visual_root.rotation = Vector3.ZERO
 		visual_root.position = Vector3.ZERO
+		visual_root.scale = Vector3.ONE
 
 
 func start_monster_chase() -> void:

@@ -312,6 +312,91 @@ def make_icosphere(name, radius, subdiv, col, mat=None, loc=(0, 0, 0), scale=(1,
     return create_mesh_obj(name, bm, col, mat, loc, uv_scale=uv_scale, flat=flat)
 
 
+def apply_subsurf(obj, levels=1, uv_scale=1.4):
+    """Apply Catmull-Clark Subdivision Surface so organic limbs/head are seamless & rounded."""
+    if levels <= 0:
+        return obj
+    sub = obj.modifiers.new(name="Subsurf", type='SUBSURF')
+    sub.levels = levels
+    sub.render_levels = levels
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=sub.name)
+    obj.select_set(False)
+    for p in obj.data.polygons:
+        p.use_smooth = True
+    apply_box_uv(obj.data, scale=uv_scale)
+    init_white_vcol(obj.data)
+    return obj
+
+
+def make_organic_tube(name, stations, segs, col, mat=None, uv_scale=1.4,
+                      cap_start=True, cap_end=True, tip_len=0.45, subsurf_levels=1):
+    """Sweep a seamless parallel-transport elliptical tube along 3D stations [(Vector/tuple, rx, ry), ...]."""
+    pts = [Vector(st[0]) for st in stations]
+    rxs = [float(st[1]) for st in stations]
+    rys = [float(st[2]) for st in stations]
+    n = len(pts)
+
+    # Smooth tangents + twist-free parallel transport frames (initial u aligned with local X when possible)
+    tangents = []
+    for i in range(n):
+        if i == 0:
+            t = pts[1] - pts[0]
+        elif i == n - 1:
+            t = pts[-1] - pts[-2]
+        else:
+            t = pts[i + 1] - pts[i - 1]
+        tangents.append(t.normalized() if t.length > 1e-6 else Vector((0, 0, 1)))
+
+    t0 = tangents[0]
+    ref = Vector((1.0, 0.0, 0.0)) if abs(t0.x) < 0.88 else Vector((0.0, 1.0, 0.0))
+    u = (ref - t0 * ref.dot(t0)).normalized()
+
+    bm = bmesh.new()
+    rings = []
+    for i in range(n):
+        t = tangents[i]
+        u_proj = u - t * u.dot(t)
+        if u_proj.length > 1e-5:
+            u = u_proj.normalized()
+        v_dir = t.cross(u).normalized()
+        ring = []
+        for s in range(segs):
+            ang = (s / float(segs)) * math.tau
+            co = pts[i] + u * (math.cos(ang) * rxs[i]) + v_dir * (math.sin(ang) * rys[i])
+            ring.append(bm.verts.new(co))
+        rings.append(ring)
+
+    for i in range(n - 1):
+        r0 = rings[i]
+        r1 = rings[i + 1]
+        for s in range(segs):
+            ns = (s + 1) % segs
+            bm.faces.new((r0[s], r0[ns], r1[ns], r1[s]))
+
+    if cap_start:
+        c0 = pts[0] - tangents[0] * (min(rxs[0], rys[0]) * tip_len)
+        v_cap0 = bm.verts.new(c0)
+        r0 = rings[0]
+        for s in range(segs):
+            ns = (s + 1) % segs
+            bm.faces.new((r0[ns], r0[s], v_cap0))
+
+    if cap_end:
+        c1 = pts[-1] + tangents[-1] * (min(rxs[-1], rys[-1]) * tip_len)
+        v_cap1 = bm.verts.new(c1)
+        rl = rings[-1]
+        for s in range(segs):
+            ns = (s + 1) % segs
+            bm.faces.new((rl[s], rl[ns], v_cap1))
+
+    obj = create_mesh_obj(name, bm, col, mat, uv_scale=uv_scale, flat=False)
+    if subsurf_levels > 0:
+        apply_subsurf(obj, levels=subsurf_levels, uv_scale=uv_scale)
+    return obj
+
+
 def make_empty(name, col, loc=(0, 0, 0), rot=(0, 0, 0)):
     e = bpy.data.objects.new(name, None)
     e.location = loc
@@ -607,99 +692,206 @@ def build_sheep(name, col, mats, loc=(0, 0, 0), rot_z=0.0, is_changeling=False, 
 
 
 def build_changeling_true(name, col, mats, loc=(0, 0, 0), rot_z=0.0):
-    """True Changeling / Forest Spirit (Night 5 reveal & chase)."""
+    """Seamless, smoothly sculpted Wendigo / Skinwalker True Form with curved snout,
+    recessed glowing eyes, organic U-jaw, curved talons, digitigrade legs, and sweeping antlers."""
     root = make_empty(name, col, loc=loc, rot=(0, 0, rot_z))
     parts = []
     mat_bone = mats["changeling"]
 
-    p_pelvis = Vector((0.0, 0.0, 1.02))
-    p_chest = Vector((0.0, 0.06, 1.88))
-    p_neck_top = Vector((0.0, 0.16, 2.22))
-    p_head = Vector((0.0, 0.22, 2.38))
+    # 1. Single Seamless Organic Spine: Pelvis -> Hollow Waist -> Ribcage -> Shoulders -> Craning Neck -> Skull Base
+    spine_stations = [
+        ((0.0, -0.01, 0.90), 0.115, 0.085),
+        ((0.0, -0.01, 1.00), 0.165, 0.118),
+        ((0.0, -0.01, 1.09), 0.158, 0.112),
+        ((0.0,  0.01, 1.26), 0.125, 0.092),
+        ((0.0,  0.03, 1.46), 0.145, 0.105),
+        ((0.0,  0.05, 1.65), 0.215, 0.148),
+        ((0.0,  0.06, 1.82), 0.268, 0.168),
+        ((0.0,  0.08, 1.95), 0.240, 0.148),
+        ((0.0,  0.11, 2.05), 0.138, 0.108),
+        ((0.0,  0.15, 2.15), 0.086, 0.086),
+        ((0.0,  0.19, 2.26), 0.075, 0.080),
+        ((0.0,  0.20, 2.36), 0.072, 0.078),
+    ]
+    parts.append(make_organic_tube(f"{name}_TorsoSpine", spine_stations, 14, col, mat_bone,
+                                   uv_scale=1.5, cap_start=True, cap_end=True, tip_len=0.35, subsurf_levels=1))
 
-    parts.append(make_box(f"{name}_Pelvis", 0.34, 0.20, 0.20, col, mat_bone, loc=p_pelvis, uv_scale=1.4, flat=False))
-    parts.append(make_limb_segment(f"{name}_Torso", p_pelvis, p_chest, 0.14, 0.24, 7, col, mat_bone, flat=False))
-    parts.append(make_limb_segment(f"{name}_Neck", p_chest + Vector((0, 0.02, -0.04)), p_neck_top, 0.085, 0.065, 7, col, mat_bone, flat=False))
+    # 2. Draped Bloody Torn Wool Mantle wrapped cleanly over upper back & shoulders
+    bm_wool = bmesh.new()
+    bmesh.ops.create_icosphere(bm_wool, subdivisions=3, radius=0.33)
+    for v in bm_wool.verts:
+        vx, vy, vz = v.co.x, v.co.y, v.co.z
+        # Stretch across broad shoulders, drape down back (-Y), hollow out front chest opening (+Y)
+        v.co.x = vx * 1.15
+        v.co.y = vy * 0.68 - 0.05
+        v.co.z = vz * 0.56 - (0.06 if vy < 0.0 else 0.0)
+        # Organic tattered fringe
+        ripple = 0.022 * math.sin(vx * 18.0 + vy * 14.0) + random.uniform(-0.014, 0.014)
+        v.co += v.co.normalized() * ripple
+    wool_obj = create_mesh_obj(f"{name}_WoolScraps", bm_wool, col, mats["wool_bloody"],
+                               location=(0.0, 0.02, 1.83), uv_scale=1.3, flat=False)
+    parts.append(wool_obj)
 
-    parts.append(make_icosphere(f"{name}_WoolScraps", 0.34, 2, col, mats["wool_bloody"],
-                                loc=(0.0, -0.02, 1.88), scale=(1.18, 0.62, 0.65), uv_scale=1.2, jitter=0.03, flat=False))
+    # 3. Seamless Sculpted Cranium + Tapered Predatory Snout + Recessed Eye Sockets + Brow Ridges
+    p_head = Vector((0.0, 0.23, 2.38))
+    bm_sk = bmesh.new()
+    bmesh.ops.create_uvsphere(bm_sk, u_segments=26, v_segments=18, radius=1.0)
+    for v in bm_sk.verts:
+        ux, uy, uz = v.co.x, v.co.y, v.co.z
+        fwd = max(0.0, uy - 0.10) / 0.90  # 0 at mid-skull, 1 at snout tip
+        # Base organic cranium -> tapering elongated muzzle forward (+Y)
+        width_scale = 0.132 * (1.0 - 0.42 * (fwd ** 1.1))
+        height_scale = 0.128 * (1.0 - 0.34 * (fwd ** 1.2))
+        y_len = 0.175 + (0.085 * (fwd ** 1.35))
+        z_arch = -0.048 * (fwd ** 1.7)
+        # Carve smooth concave orbital sockets on front-left & front-right faces
+        d_sock = ((abs(ux) - 0.52) ** 2) / 0.055 + ((uy - 0.52) ** 2) / 0.075 + ((uz - 0.14) ** 2) / 0.055
+        sock_in = math.exp(-d_sock) * 0.046
+        # Raise fierce curving brow ridges directly above eye sockets
+        d_brow = ((abs(ux) - 0.46) ** 2) / 0.075 + ((uy - 0.55) ** 2) / 0.085 + ((uz - 0.45) ** 2) / 0.038
+        brow_out = math.exp(-d_brow) * 0.026
+        # Flatten under-palate slightly so jaws meet cleanly
+        if uz < -0.35 and uy > 0.05:
+            height_scale *= 0.72
+        co = Vector((ux * width_scale, uy * y_len, uz * height_scale + z_arch))
+        nrm = co.normalized() if co.length > 1e-5 else Vector((0, 1, 0))
+        v.co = co - nrm * sock_in + Vector((math.copysign(0.008, ux), 0.014, 0.022)) * (brow_out / 0.026)
+    skull_obj = create_mesh_obj(f"{name}_Skull", bm_sk, col, mat_bone, location=p_head, uv_scale=1.6, flat=False)
+    parts.append(skull_obj)
 
-    parts.append(make_box(f"{name}_Skull", 0.24, 0.30, 0.21, col, mat_bone,
-                          loc=p_head, rot=(math.radians(6), 0, 0), uv_scale=1.6, jitter=0.012, flat=False))
-    parts.append(make_box(f"{name}_MawDark", 0.18, 0.16, 0.14, col, mats["mouth_dark"],
-                          loc=p_head + Vector((0.0, 0.07, -0.14)), rot=(math.radians(10), 0, 0)))
-    parts.append(make_box(f"{name}_Jaw", 0.19, 0.24, 0.07, col, mat_bone,
-                          loc=p_head + Vector((0.0, 0.05, -0.22)), rot=(math.radians(30), 0, 0), uv_scale=1.8))
+    # Smooth Dark Inner Maw / Throat Sphere tucked deeply inside throat
+    bm_maw = bmesh.new()
+    bmesh.ops.create_uvsphere(bm_maw, u_segments=16, v_segments=12, radius=0.082)
+    for v in bm_maw.verts:
+        v.co.x *= 0.85
+        v.co.y *= 1.05
+        v.co.z *= 0.80
+    parts.append(create_mesh_obj(f"{name}_MawDark", bm_maw, col, mats["mouth_dark"],
+                                 location=p_head + Vector((0.0, 0.038, -0.095)), flat=False))
 
+    # Seamless Curved U-Shaped Lower Jaw / Mandible (hinges cleanly below cheeks in an open shriek!)
+    jaw_stations = [
+        (p_head + Vector((-0.098, -0.01, -0.055)), 0.028, 0.026),
+        (p_head + Vector((-0.088,  0.07, -0.145)), 0.026, 0.028),
+        (p_head + Vector((-0.052,  0.16, -0.188)), 0.025, 0.028),
+        (p_head + Vector(( 0.000,  0.20, -0.195)), 0.026, 0.032),
+        (p_head + Vector(( 0.052,  0.16, -0.188)), 0.025, 0.028),
+        (p_head + Vector(( 0.088,  0.07, -0.145)), 0.026, 0.028),
+        (p_head + Vector(( 0.098, -0.01, -0.055)), 0.028, 0.026),
+    ]
+    parts.append(make_organic_tube(f"{name}_Jaw", jaw_stations, 10, col, mat_bone,
+                                   uv_scale=1.8, cap_start=True, cap_end=True, subsurf_levels=1))
+
+    # 4. Rounded Glowing Eyes seated deeply inside smooth sockets (NO cube stickers!)
     for side, sx in (("L", -1.0), ("R", 1.0)):
-        parts.append(make_box(f"{name}_Socket{side}", 0.076, 0.032, 0.068, col, mats["mouth_dark"],
-                              loc=p_head + Vector((sx * 0.068, 0.145, 0.020))))
-        parts.append(make_box(f"{name}_Brow{side}", 0.092, 0.055, 0.032, col, mat_bone,
-                              loc=p_head + Vector((sx * 0.066, 0.158, 0.058)),
-                              rot=(math.radians(12), math.radians(sx * -22), 0), uv_scale=2.0))
+        bm_s = bmesh.new()
+        bmesh.ops.create_uvsphere(bm_s, u_segments=14, v_segments=10, radius=0.038)
+        for v in bm_s.verts:
+            v.co.y *= 0.55
+        parts.append(create_mesh_obj(f"{name}_Socket{side}", bm_s, col, mats["mouth_dark"],
+                                     location=p_head + Vector((sx * 0.062, 0.112, 0.018)), flat=False))
+
         bm_e = bmesh.new()
-        bmesh.ops.create_cube(bm_e, size=1.0)
+        bmesh.ops.create_uvsphere(bm_e, u_segments=18, v_segments=14, radius=0.030)
         for v in bm_e.verts:
-            v.co.x *= 0.058
-            v.co.y *= 0.022
-            v.co.z *= 0.044
+            v.co.x *= 0.96
+            v.co.y *= 0.78
+            v.co.z *= 0.92
         eye = create_mesh_obj(f"{name}_Eye{side}", bm_e, col, mats["eye_scary"],
-                              location=p_head + Vector((sx * 0.068, 0.152, 0.020)), planar_uv=True)
+                              location=p_head + Vector((sx * 0.062, 0.126, 0.018)),
+                              rotation=(0, 0, math.radians(sx * -18)), flat=False, planar_uv=True)
         parts.append(eye)
 
+    # 5. Curved Organic Canines & Teeth along Upper & Lower Jaw Arches
     for side, sx in (("L", -1.0), ("R", 1.0)):
-        parts.append(make_limb_segment(f"{name}_UpperFang{side}",
-                                       p_head + Vector((sx * 0.064, 0.145, -0.092)),
-                                       p_head + Vector((sx * 0.056, 0.152, -0.195)), 0.017, 0.002, 4, col, mats["fang"]))
-        parts.append(make_limb_segment(f"{name}_LowerFang{side}",
-                                       p_head + Vector((sx * 0.054, 0.128, -0.190)),
-                                       p_head + Vector((sx * 0.050, 0.138, -0.130)), 0.013, 0.002, 4, col, mats["fang"]))
-        parts.append(make_limb_segment(f"{name}_SideFang{side}",
-                                       p_head + Vector((sx * 0.082, 0.095, -0.095)),
-                                       p_head + Vector((sx * 0.080, 0.098, -0.155)), 0.011, 0.002, 4, col, mats["fang"]))
+        up_f = [
+            (p_head + Vector((sx * 0.058, 0.165, -0.065)), 0.015, 0.015),
+            (p_head + Vector((sx * 0.054, 0.172, -0.115)), 0.010, 0.010),
+            (p_head + Vector((sx * 0.048, 0.155, -0.155)), 0.002, 0.002),
+        ]
+        lo_f = [
+            (p_head + Vector((sx * 0.048, 0.165, -0.185)), 0.013, 0.013),
+            (p_head + Vector((sx * 0.045, 0.162, -0.150)), 0.008, 0.008),
+            (p_head + Vector((sx * 0.042, 0.145, -0.120)), 0.002, 0.002),
+        ]
+        side_f = [
+            (p_head + Vector((sx * 0.072, 0.115, -0.068)), 0.011, 0.011),
+            (p_head + Vector((sx * 0.068, 0.112, -0.122)), 0.002, 0.002),
+        ]
+        parts.append(make_organic_tube(f"{name}_UpperFang{side}", up_f, 8, col, mats["fang"], subsurf_levels=0))
+        parts.append(make_organic_tube(f"{name}_LowerFang{side}", lo_f, 8, col, mats["fang"], subsurf_levels=0))
+        parts.append(make_organic_tube(f"{name}_SideFang{side}", side_f, 7, col, mats["fang"], subsurf_levels=0))
 
-    for ti, tx in enumerate((-0.032, 0.0, 0.032)):
-        parts.append(make_limb_segment(f"{name}_UpperTooth{ti}",
-                                       p_head + Vector((tx, 0.148, -0.094)),
-                                       p_head + Vector((tx, 0.150, -0.142)), 0.009, 0.002, 4, col, mats["fang"]))
-        parts.append(make_limb_segment(f"{name}_LowerTooth{ti}",
-                                       p_head + Vector((tx, 0.130, -0.192)),
-                                       p_head + Vector((tx, 0.135, -0.158)), 0.007, 0.002, 4, col, mats["fang"]))
+    for ti, tx in enumerate((-0.028, 0.0, 0.028)):
+        z_curv = -0.006 * (1.0 - abs(tx) * 20.0)
+        parts.append(make_organic_tube(f"{name}_UpperTooth{ti}", [
+            (p_head + Vector((tx, 0.185, -0.070 + z_curv)), 0.0085, 0.0085),
+            (p_head + Vector((tx, 0.178, -0.112 + z_curv)), 0.002, 0.002),
+        ], 7, col, mats["fang"], subsurf_levels=0))
+        parts.append(make_organic_tube(f"{name}_LowerTooth{ti}", [
+            (p_head + Vector((tx, 0.185, -0.188)), 0.0075, 0.0075),
+            (p_head + Vector((tx, 0.178, -0.155)), 0.002, 0.002),
+        ], 7, col, mats["fang"], subsurf_levels=0))
 
+    # 6. Graceful Sweeping Curved Antlers + Branching Curved Tines (NO angular elbows!)
     for side, sx in (("L", -1.0), ("R", 1.0)):
-        h_base = p_head + Vector((sx * 0.075, -0.02, 0.09))
-        h_mid = p_head + Vector((sx * 0.24, -0.08, 0.42))
-        h_tip = p_head + Vector((sx * 0.38, 0.04, 0.76))
-        h_tine1 = p_head + Vector((sx * 0.16, 0.14, 0.62))
-        h_tine2 = p_head + Vector((sx * 0.44, -0.14, 0.56))
-        parts.append(make_limb_segment(f"{name}_HornMain1{side}", h_base, h_mid, 0.032, 0.022, 6, col, mat_bone, flat=False))
-        parts.append(make_limb_segment(f"{name}_HornMain2{side}", h_mid, h_tip, 0.022, 0.008, 6, col, mat_bone, flat=False))
-        parts.append(make_limb_segment(f"{name}_HornTineA{side}", h_mid, h_tine1, 0.018, 0.007, 5, col, mat_bone, flat=False))
-        parts.append(make_limb_segment(f"{name}_HornTineB{side}", h_mid, h_tine2, 0.016, 0.006, 5, col, mat_bone, flat=False))
+        main_beam = [
+            (p_head + Vector((sx * 0.066, -0.01, 0.085)), 0.036, 0.034),
+            (p_head + Vector((sx * 0.120, -0.06, 0.210)), 0.028, 0.027),
+            (p_head + Vector((sx * 0.210, -0.08, 0.360)), 0.024, 0.023),
+            (p_head + Vector((sx * 0.295, -0.02, 0.520)), 0.020, 0.019),
+            (p_head + Vector((sx * 0.345,  0.09, 0.670)), 0.014, 0.014),
+            (p_head + Vector((sx * 0.335,  0.19, 0.785)), 0.005, 0.005),
+        ]
+        tine_a = [
+            (p_head + Vector((sx * 0.185, -0.07, 0.325)), 0.018, 0.018),
+            (p_head + Vector((sx * 0.195,  0.04, 0.455)), 0.013, 0.013),
+            (p_head + Vector((sx * 0.175,  0.14, 0.585)), 0.004, 0.004),
+        ]
+        tine_b = [
+            (p_head + Vector((sx * 0.275, -0.03, 0.485)), 0.016, 0.016),
+            (p_head + Vector((sx * 0.385, -0.08, 0.555)), 0.010, 0.010),
+            (p_head + Vector((sx * 0.440, -0.04, 0.635)), 0.004, 0.004),
+        ]
+        parts.append(make_organic_tube(f"{name}_HornBeam{side}", main_beam, 10, col, mat_bone, subsurf_levels=1))
+        parts.append(make_organic_tube(f"{name}_HornTineA{side}", tine_a, 8, col, mat_bone, subsurf_levels=1))
+        parts.append(make_organic_tube(f"{name}_HornTineB{side}", tine_b, 8, col, mat_bone, subsurf_levels=1))
 
+    # 7. Seamless Curved Arms -> Elbows -> Gaunt Forearms -> Hands + Curved Claws
     for side, sx in (("L", -1.0), ("R", 1.0)):
-        p_shoulder = Vector((sx * 0.26, 0.05, 1.84))
-        p_elbow = Vector((sx * 0.36, -0.08, 1.24))
-        p_wrist = Vector((sx * 0.32, 0.18, 0.66))
-        parts.append(make_icosphere(f"{name}_Shoulder{side}", 0.068, 1, col, mat_bone, loc=p_shoulder, flat=False))
-        parts.append(make_limb_segment(f"{name}_ArmU{side}", p_shoulder, p_elbow, 0.055, 0.042, 6, col, mat_bone, flat=False))
-        parts.append(make_icosphere(f"{name}_Elbow{side}", 0.048, 1, col, mat_bone, loc=p_elbow, flat=False))
-        parts.append(make_limb_segment(f"{name}_ArmL{side}", p_elbow, p_wrist, 0.042, 0.028, 6, col, mat_bone, flat=False))
-        parts.append(make_icosphere(f"{name}_Wrist{side}", 0.036, 1, col, mat_bone, loc=p_wrist, flat=False))
-        for ci, cx_off in enumerate((-0.035, 0.0, 0.035)):
-            p_claw = p_wrist + Vector((cx_off, 0.06, -0.18))
-            parts.append(make_limb_segment(f"{name}_Claw{side}_{ci}", p_wrist, p_claw, 0.014, 0.004, 4, col, mat_bone))
+        arm_stations = [
+            ((sx * 0.17,  0.06, 1.88), 0.078, 0.074),  # Embedded cleanly inside upper torso
+            ((sx * 0.26,  0.04, 1.79), 0.070, 0.066),  # Rounded shoulder deltoid
+            ((sx * 0.32, -0.03, 1.54), 0.052, 0.050),  # Gaunt upper arm
+            ((sx * 0.37, -0.09, 1.25), 0.054, 0.052),  # Knobby elbow
+            ((sx * 0.35,  0.05, 0.96), 0.044, 0.044),  # Slender arched forearm
+            ((sx * 0.31,  0.19, 0.69), 0.036, 0.032),  # Wrist
+            ((sx * 0.30,  0.22, 0.61), 0.040, 0.028),  # Gaunt palm
+        ]
+        parts.append(make_organic_tube(f"{name}_ArmFull{side}", arm_stations, 12, col, mat_bone, subsurf_levels=1))
 
+        p_palm = Vector((sx * 0.30, 0.22, 0.61))
+        for ci, cx_off in enumerate((-0.026, -0.008, 0.010, 0.028)):
+            in_hook = -sx * 0.022
+            claw_arc = [
+                (p_palm + Vector((cx_off, 0.005, 0.0)), 0.013, 0.013),
+                (p_palm + Vector((cx_off * 1.15 + in_hook * 0.4, 0.065, -0.075)), 0.009, 0.009),
+                (p_palm + Vector((cx_off * 0.90 + in_hook, 0.115, -0.145)), 0.0025, 0.0025),
+            ]
+            parts.append(make_organic_tube(f"{name}_Claw{side}_{ci}", claw_arc, 7, col, mat_bone, subsurf_levels=1))
+
+    # 8. Seamless Digitigrade Legs -> Thigh -> Forward Knee -> Hock -> Cloven Clawed Foot
     for side, sx in (("L", -1.0), ("R", 1.0)):
-        p_hip = Vector((sx * 0.13, 0.0, 0.96))
-        p_knee = Vector((sx * 0.15, 0.10, 0.50))
-        p_ankle = Vector((sx * 0.14, -0.02, 0.06))
-        p_toe = Vector((sx * 0.14, 0.16, 0.03))
-        parts.append(make_icosphere(f"{name}_Hip{side}", 0.068, 1, col, mat_bone, loc=p_hip, flat=False))
-        parts.append(make_limb_segment(f"{name}_Thigh{side}", p_hip, p_knee, 0.064, 0.046, 6, col, mat_bone, flat=False))
-        parts.append(make_icosphere(f"{name}_Knee{side}", 0.052, 1, col, mat_bone, loc=p_knee, flat=False))
-        parts.append(make_limb_segment(f"{name}_Shin{side}", p_knee, p_ankle, 0.045, 0.030, 6, col, mat_bone, flat=False))
-        parts.append(make_limb_segment(f"{name}_Foot{side}", p_ankle, p_toe, 0.038, 0.026, 4, col, mat_bone))
+        leg_stations = [
+            ((sx * 0.088, -0.01, 1.04), 0.084, 0.078),  # Blended cleanly into pelvis core
+            ((sx * 0.135,  0.04, 0.82), 0.074, 0.070),  # Muscular upper thigh
+            ((sx * 0.150,  0.13, 0.54), 0.056, 0.054),  # Forward-bent knee
+            ((sx * 0.14,  0.03, 0.36), 0.044, 0.044),  # Upper shin
+            ((sx * 0.14, -0.04, 0.21), 0.042, 0.040),  # Digitigrade hock/ankle
+            ((sx * 0.14,  0.04, 0.06), 0.038, 0.036),  # Lower ankle
+            ((sx * 0.14,  0.16, 0.03), 0.040, 0.026),  # Elongated ground foot
+        ]
+        parts.append(make_organic_tube(f"{name}_LegFull{side}", leg_stations, 12, col, mat_bone, subsurf_levels=1))
 
     parent_children(root, parts)
     bake_hierarchy_ao(root, prop_ground_ao_fn)

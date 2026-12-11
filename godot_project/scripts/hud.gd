@@ -2,13 +2,16 @@ extends CanvasLayer
 class_name GameHUD
 
 signal play_pressed
+signal prologue_continue_pressed
 signal retry_night_pressed
+signal chronicle_pressed
 signal quit_pressed
 
-var ui_font: SystemFont
-var title_font: SystemFont
+var ui_font: Font
+var title_font: Font
 
 var title_root: ColorRect
+var prologue_root: ColorRect
 var todo_label: Label
 var night_label: Label
 var compass_label: Label
@@ -34,6 +37,8 @@ var fade_body: Label
 var end_buttons: HBoxContainer
 var btn_retry_night: Button
 var btn_play_again: Button
+var btn_title_chronicle: Button
+var btn_end_chronicle: Button
 var blood_flash: ColorRect
 
 var subtitle_timer: float = 0.0
@@ -42,34 +47,36 @@ var subtitle_timer: float = 0.0
 func _ready() -> void:
 	layer = 10
 
-	# Clean, highly legible wide sans-serif (Verdana) with crisp outline & shadow — zero boxes!
-	ui_font = SystemFont.new()
-	ui_font.font_names = PackedStringArray(["Verdana", "Tahoma", "Trebuchet MS", "Arial", "Sans-Serif"])
-	ui_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-	ui_font.hinting = TextServer.HINTING_LIGHT
-
-	title_font = SystemFont.new()
-	title_font.font_names = PackedStringArray(["Verdana", "Tahoma", "Sans-Serif"])
-	title_font.font_weight = 700
-	title_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-	title_font.hinting = TextServer.HINTING_LIGHT
+	var loaded_font: Font = load("res://assets/fonts/SpecialElite.ttf")
+	if loaded_font:
+		ui_font = loaded_font
+		title_font = loaded_font
+	else:
+		var fb := SystemFont.new()
+		fb.font_names = PackedStringArray(["Verdana", "Tahoma", "Trebuchet MS", "Arial", "Sans-Serif"])
+		fb.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		fb.hinting = TextServer.HINTING_LIGHT
+		ui_font = fb
+		title_font = fb
 
 	_build_hud()
 	_build_journal()
 	_build_fade_and_endings()
+	_build_prologue()
 	_build_blood_flash()
 	_build_title_screen()
 
 
-func _style_raw_label(lbl: Label, size: int, col: Color = Color(0.95, 0.95, 0.95), is_bold: bool = false, outline: int = 2) -> void:
+func _style_raw_label(lbl: Label, size: int, col: Color = Color(0.95, 0.95, 0.95), is_bold: bool = false, outline: int = 1) -> void:
 	lbl.add_theme_font_override("font", title_font if is_bold else ui_font)
 	lbl.add_theme_font_size_override("font_size", size)
 	lbl.add_theme_color_override("font_color", col)
-	lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.92))
-	lbl.add_theme_constant_override("outline_size", outline)
-	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
+	var thin_outline := mini(outline, 1)
+	lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.80))
+	lbl.add_theme_constant_override("outline_size", thin_outline)
+	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
 	lbl.add_theme_constant_override("shadow_offset_x", 1)
-	lbl.add_theme_constant_override("shadow_offset_y", 2)
+	lbl.add_theme_constant_override("shadow_offset_y", 1)
 
 
 func _build_blood_flash() -> void:
@@ -115,24 +122,30 @@ func _build_title_screen() -> void:
 	var title := Label.new()
 	title.text = "W I N T E R   F O L D"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_raw_label(title, 50, Color(0.96, 0.96, 0.96), true, 0)
+	_style_raw_label(title, 58, Color(0.95, 0.94, 0.90), false, 0)
 	vbox.add_child(title)
 
 	var sub := Label.new()
 	sub.text = "THE BLACK BELL"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_raw_label(sub, 18, Color(0.60, 0.60, 0.60), false, 0)
+	_style_raw_label(sub, 24, Color(0.62, 0.62, 0.62), false, 0)
 	vbox.add_child(sub)
 
 	var spacer := Control.new()
 	spacer.custom_minimum_size = Vector2(0, 32)
 	vbox.add_child(spacer)
 
-	var btn_play := _make_bare_button("[ PLAY ]", 22)
+	var btn_play := _make_bare_button("[ PLAY ]", 28)
 	btn_play.pressed.connect(func(): play_pressed.emit())
 	vbox.add_child(btn_play)
 
-	var btn_quit := _make_bare_button("[ QUIT ]", 18)
+	btn_title_chronicle = _make_bare_button("[ MY DIARY — LOCKED (CLEAR 1 ENDING) ]", 22)
+	btn_title_chronicle.disabled = true
+	btn_title_chronicle.add_theme_color_override("font_disabled_color", Color(0.45, 0.45, 0.45))
+	btn_title_chronicle.pressed.connect(func(): chronicle_pressed.emit())
+	vbox.add_child(btn_title_chronicle)
+
+	var btn_quit := _make_bare_button("[ QUIT ]", 24)
 	btn_quit.pressed.connect(func(): quit_pressed.emit())
 	vbox.add_child(btn_quit)
 
@@ -152,47 +165,47 @@ func _build_hud() -> void:
 
 	night_label = Label.new()
 	night_label.text = "NIGHT 1"
-	_style_raw_label(night_label, 20, Color(0.97, 0.97, 0.97), true, 3)
+	_style_raw_label(night_label, 25, Color(0.97, 0.97, 0.97), true, 1)
 	top_left.add_child(night_label)
 
 	todo_label = Label.new()
 	todo_label.text = "TO-DO:"
-	_style_raw_label(todo_label, 15, Color(0.93, 0.93, 0.93), false, 2)
+	_style_raw_label(todo_label, 20, Color(0.93, 0.93, 0.93), false, 1)
 	top_left.add_child(todo_label)
 
 	# 2. Top-center bare compass + area name (NO rectangular box!)
 	compass_label = Label.new()
 	compass_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	compass_label.offset_top = 20
-	compass_label.offset_bottom = 48
+	compass_label.offset_bottom = 54
 	compass_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	compass_label.text = "N  -  SHEPHERD'S CABIN"
-	_style_raw_label(compass_label, 15, Color(0.88, 0.88, 0.88, 0.90), true, 2)
+	_style_raw_label(compass_label, 20, Color(0.88, 0.88, 0.88, 0.90), true, 1)
 	hud_root.add_child(compass_label)
 
 	# 3. Top-right bare Lantern & Carry text (NO rectangular box!)
 	var top_right := VBoxContainer.new()
 	top_right.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	top_right.offset_left = -420
+	top_right.offset_left = -540
 	top_right.offset_top = 20
 	top_right.offset_right = -26
-	top_right.offset_bottom = 110
-	top_right.custom_minimum_size = Vector2(394, 0)
-	top_right.add_theme_constant_override("separation", 5)
+	top_right.offset_bottom = 120
+	top_right.custom_minimum_size = Vector2(514, 0)
+	top_right.add_theme_constant_override("separation", 6)
 	hud_root.add_child(top_right)
 
 	oil_label = Label.new()
 	oil_label.size_flags_horizontal = Control.SIZE_FILL
 	oil_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	oil_label.text = "LANTERN [ON]: 100%"
-	_style_raw_label(oil_label, 15, Color(0.95, 0.85, 0.62), true, 2)
+	_style_raw_label(oil_label, 20, Color(0.95, 0.85, 0.62), true, 1)
 	top_right.add_child(oil_label)
 
 	carry_label = Label.new()
 	carry_label.size_flags_horizontal = Control.SIZE_FILL
 	carry_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	carry_label.text = ""
-	_style_raw_label(carry_label, 15, Color(0.88, 0.95, 0.85), false, 2)
+	_style_raw_label(carry_label, 20, Color(0.88, 0.95, 0.85), false, 1)
 	top_right.add_child(carry_label)
 
 	# 4. Center bare interaction label + 'v' / '.' reticle (NO rectangular box!)
@@ -208,13 +221,13 @@ func _build_hud() -> void:
 	prompt_label = Label.new()
 	prompt_label.text = ""
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_raw_label(prompt_label, 17, Color(0.97, 0.97, 0.97), true, 3)
+	_style_raw_label(prompt_label, 23, Color(0.97, 0.97, 0.97), true, 1)
 	center_box.add_child(prompt_label)
 
 	chevron_label = Label.new()
 	chevron_label.text = "."
 	chevron_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_raw_label(chevron_label, 17, Color(0.92, 0.92, 0.92, 0.82), true, 2)
+	_style_raw_label(chevron_label, 22, Color(0.92, 0.92, 0.92, 0.82), true, 1)
 	center_box.add_child(chevron_label)
 
 	var bar_holder := CenterContainer.new()
@@ -236,74 +249,84 @@ func _build_hud() -> void:
 	# 5. Bottom-center stark bare subtitle (NO box!)
 	subtitle_label = Label.new()
 	subtitle_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	subtitle_label.offset_left = 80
-	subtitle_label.offset_right = -80
-	subtitle_label.offset_top = -92
-	subtitle_label.offset_bottom = -32
+	subtitle_label.offset_left = 70
+	subtitle_label.offset_right = -70
+	subtitle_label.offset_top = -114
+	subtitle_label.offset_bottom = -40
 	subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_style_raw_label(subtitle_label, 17, Color(0.96, 0.95, 0.92), false, 3)
+	_style_raw_label(subtitle_label, 22, Color(0.96, 0.95, 0.92), false, 1)
 	hud_root.add_child(subtitle_label)
 
 	# 6. Bottom-right bare key reminder
 	controls_hint = Label.new()
 	controls_hint.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	controls_hint.offset_left = -760
-	controls_hint.offset_top = -34
+	controls_hint.offset_left = -1040
+	controls_hint.offset_top = -38
 	controls_hint.offset_right = -24
 	controls_hint.offset_bottom = -10
 	controls_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	controls_hint.text = "[E] USE/HOLD   [Q] DROP   [RMB] ZOOM   [F] LANTERN   [TAB] LEDGER"
-	_style_raw_label(controls_hint, 13, Color(0.72, 0.72, 0.72, 0.88), false, 2)
+	_style_raw_label(controls_hint, 17, Color(0.75, 0.75, 0.75, 0.90), false, 1)
 	hud_root.add_child(controls_hint)
 
 
 func _build_journal() -> void:
 	journal_root = ColorRect.new()
-	journal_root.color = Color(0.02, 0.02, 0.02, 0.94)
+	journal_root.color = Color(0.02, 0.02, 0.02, 0.95)
 	journal_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	journal_root.visible = false
 	add_child(journal_root)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 90)
-	margin.add_theme_constant_override("margin_right", 90)
-	margin.add_theme_constant_override("margin_top", 60)
-	margin.add_theme_constant_override("margin_bottom", 60)
+	margin.add_theme_constant_override("margin_left", 72)
+	margin.add_theme_constant_override("margin_right", 72)
+	margin.add_theme_constant_override("margin_top", 46)
+	margin.add_theme_constant_override("margin_bottom", 44)
 	journal_root.add_child(margin)
 
 	var outer := VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 20)
+	outer.add_theme_constant_override("separation", 18)
 	margin.add_child(outer)
 
 	var hdr := Label.new()
 	hdr.text = "BRAM'S LEDGER — OAKHAVEN WINTER FOLD"
-	_style_raw_label(hdr, 24, Color(0.94, 0.90, 0.82), true, 0)
+	_style_raw_label(hdr, 30, Color(0.94, 0.90, 0.82), true, 0)
 	outer.add_child(hdr)
 
 	var cols := HBoxContainer.new()
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	cols.add_theme_constant_override("separation", 48)
+	cols.add_theme_constant_override("separation", 44)
 	outer.add_child(cols)
+
+	var sc_j := ScrollContainer.new()
+	sc_j.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc_j.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc_j.size_flags_stretch_ratio = 1.25
+	cols.add_child(sc_j)
 
 	journal_text = Label.new()
 	journal_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	journal_text.size_flags_stretch_ratio = 1.32
 	journal_text.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_style_raw_label(journal_text, 15, Color(0.88, 0.86, 0.82), false, 0)
-	cols.add_child(journal_text)
+	_style_raw_label(journal_text, 20, Color(0.88, 0.86, 0.82), false, 0)
+	sc_j.add_child(journal_text)
+
+	var sc_g := ScrollContainer.new()
+	sc_g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc_g.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc_g.size_flags_stretch_ratio = 0.95
+	cols.add_child(sc_g)
 
 	guide_text = Label.new()
 	guide_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	guide_text.size_flags_stretch_ratio = 0.95
 	guide_text.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_style_raw_label(guide_text, 15, Color(0.82, 0.80, 0.74), false, 0)
-	cols.add_child(guide_text)
+	_style_raw_label(guide_text, 20, Color(0.82, 0.80, 0.74), false, 0)
+	sc_g.add_child(guide_text)
 
 	var foot := Label.new()
 	foot.text = "[ PRESS TAB OR ESC TO CLOSE ]"
-	_style_raw_label(foot, 14, Color(0.62, 0.62, 0.62), false, 0)
+	_style_raw_label(foot, 18, Color(0.62, 0.62, 0.62), false, 0)
 	outer.add_child(foot)
 
 
@@ -320,19 +343,19 @@ func _build_fade_and_endings() -> void:
 	vbox.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	vbox.grow_vertical = Control.GROW_DIRECTION_BOTH
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 20)
+	vbox.add_theme_constant_override("separation", 22)
 	fade_rect.add_child(vbox)
 
 	fade_title = Label.new()
 	fade_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_raw_label(fade_title, 38, Color(0.95, 0.95, 0.95), true, 0)
+	_style_raw_label(fade_title, 46, Color(0.95, 0.95, 0.95), true, 0)
 	vbox.add_child(fade_title)
 
 	fade_body = Label.new()
-	fade_body.custom_minimum_size = Vector2(780, 0)
+	fade_body.custom_minimum_size = Vector2(920, 0)
 	fade_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	fade_body.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_style_raw_label(fade_body, 17, Color(0.84, 0.84, 0.84), false, 0)
+	_style_raw_label(fade_body, 23, Color(0.86, 0.86, 0.84), false, 0)
 	vbox.add_child(fade_body)
 
 	end_buttons = HBoxContainer.new()
@@ -341,16 +364,21 @@ func _build_fade_and_endings() -> void:
 	end_buttons.visible = false
 	vbox.add_child(end_buttons)
 
-	btn_retry_night = _make_bare_button("[ RETRY NIGHT ]", 20)
+	btn_retry_night = _make_bare_button("[ RETRY NIGHT ]", 24)
 	btn_retry_night.pressed.connect(func(): retry_night_pressed.emit())
 	btn_retry_night.visible = false
 	end_buttons.add_child(btn_retry_night)
 
-	btn_play_again = _make_bare_button("[ PLAY AGAIN ]", 20)
+	btn_end_chronicle = _make_bare_button("[ MY DIARY ]", 24)
+	btn_end_chronicle.pressed.connect(func(): chronicle_pressed.emit())
+	btn_end_chronicle.visible = false
+	end_buttons.add_child(btn_end_chronicle)
+
+	btn_play_again = _make_bare_button("[ PLAY AGAIN ]", 24)
 	btn_play_again.pressed.connect(func(): play_pressed.emit())
 	end_buttons.add_child(btn_play_again)
 
-	var btn_quit := _make_bare_button("[ QUIT ]", 20)
+	var btn_quit := _make_bare_button("[ QUIT ]", 24)
 	btn_quit.pressed.connect(func(): quit_pressed.emit())
 	end_buttons.add_child(btn_quit)
 
@@ -366,13 +394,74 @@ func _process(delta: float) -> void:
 
 func show_title() -> void:
 	title_root.visible = true
+	if prologue_root:
+		prologue_root.visible = false
 	hud_root.visible = false
 	journal_root.visible = false
 	fade_rect.visible = false
 
 
+func _build_prologue() -> void:
+	prologue_root = ColorRect.new()
+	prologue_root.color = Color(0.0, 0.0, 0.0, 1.0)
+	prologue_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	prologue_root.visible = false
+	add_child(prologue_root)
+
+	var vbox := VBoxContainer.new()
+	vbox.set_anchors_preset(Control.PRESET_CENTER)
+	vbox.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	vbox.grow_vertical = Control.GROW_DIRECTION_BOTH
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", 22)
+	prologue_root.add_child(vbox)
+
+	var p1 := Label.new()
+	p1.custom_minimum_size = Vector2(920, 0)
+	p1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p1.autowrap_mode = TextServer.AUTOWRAP_WORD
+	p1.text = "Three months behind on rent, with pockets empty and winter closing in, I didn't ask questions when a crooked letter offered a free mountain farm."
+	_style_raw_label(p1, 23, Color(0.86, 0.86, 0.84), false, 0)
+	vbox.add_child(p1)
+
+	var q := Label.new()
+	q.custom_minimum_size = Vector2(920, 0)
+	q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	q.autowrap_mode = TextServer.AUTOWRAP_WORD
+	q.text = "\"Keep the stove burning until I return. Count them twice. There are seven. — Bram.\""
+	_style_raw_label(q, 26, Color(0.95, 0.86, 0.62), true, 0)
+	vbox.add_child(q)
+
+	var p2 := Label.new()
+	p2.custom_minimum_size = Vector2(920, 0)
+	p2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p2.autowrap_mode = TextServer.AUTOWRAP_WORD
+	p2.text = "A warm cabin, stacked firewood, and seven sheep left unguarded on Oakhaven Pass. I thought I'd stumbled onto the luckiest break of my life—never stopping to wonder why a man would abandon his livelihood without taking a single coin."
+	_style_raw_label(p2, 23, Color(0.86, 0.86, 0.84), false, 0)
+	vbox.add_child(p2)
+
+	var sp := Control.new()
+	sp.custom_minimum_size = Vector2(0, 16)
+	vbox.add_child(sp)
+
+	var btn_cont := _make_bare_button("[ CONTINUE  (SPACE / CLICK) ]", 24)
+	btn_cont.pressed.connect(func(): prologue_continue_pressed.emit())
+	vbox.add_child(btn_cont)
+
+
+func show_prologue() -> void:
+	title_root.visible = false
+	hud_root.visible = false
+	journal_root.visible = false
+	fade_rect.visible = false
+	if prologue_root:
+		prologue_root.visible = true
+
+
 func show_gameplay() -> void:
 	title_root.visible = false
+	if prologue_root:
+		prologue_root.visible = false
 	hud_root.visible = true
 	fade_rect.visible = false
 	end_buttons.visible = false
@@ -471,6 +560,10 @@ func _get_guide_text(night: int, flags: Dictionary) -> String:
 
 
 func show_night_card(title: String, body: String) -> void:
+	if title_root:
+		title_root.visible = false
+	if prologue_root:
+		prologue_root.visible = false
 	fade_rect.visible = true
 	fade_rect.color = Color(0.0, 0.0, 0.0, 1.0)
 	fade_rect.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -479,7 +572,29 @@ func show_night_card(title: String, body: String) -> void:
 	end_buttons.visible = false
 
 
+func set_chronicle_status(unlocked: bool, count: int) -> void:
+	if btn_title_chronicle:
+		btn_title_chronicle.disabled = not unlocked
+		if unlocked:
+			btn_title_chronicle.text = "[ MY DIARY (%d/4 ENDINGS) ]" % count
+			btn_title_chronicle.add_theme_color_override("font_color", Color(0.95, 0.86, 0.62))
+		else:
+			btn_title_chronicle.text = "[ MY DIARY — LOCKED (CLEAR 1 ENDING) ]"
+			btn_title_chronicle.add_theme_color_override("font_color", Color(0.45, 0.45, 0.45))
+	if btn_end_chronicle:
+		btn_end_chronicle.visible = unlocked
+		btn_end_chronicle.text = "[ MY DIARY (%d/4) ]" % count
+		btn_end_chronicle.add_theme_color_override("font_color", Color(0.95, 0.86, 0.62))
+	if controls_hint:
+		var base := "[E] USE/HOLD   [Q] DROP   [RMB] ZOOM   [F] LANTERN   [TAB] LEDGER"
+		controls_hint.text = (base + "   [B] DIARY") if unlocked else base
+
+
 func show_ending(title: String, body: String, allow_retry_night: bool = false) -> void:
+	if title_root:
+		title_root.visible = false
+	if prologue_root:
+		prologue_root.visible = false
 	hud_root.visible = false
 	journal_root.visible = false
 	fade_rect.visible = true

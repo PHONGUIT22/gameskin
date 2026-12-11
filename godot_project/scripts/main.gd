@@ -37,6 +37,7 @@ var barn_locked: bool = false
 var cabin_barricaded: bool = false
 var night_hook_triggered: bool = false
 var stalker_strikes_tonight: int = 0
+var in_prologue: bool = false
 
 # Carry & Survival state
 var carried_item: CarryItem = CarryItem.NONE
@@ -70,10 +71,11 @@ var tack_draft_light: OmniLight3D
 var snow_particles: GPUParticles3D
 var sheep_list: Array[SheepAgent] = []
 
-# Modular subsystems (Lore Props, Blackout/Jumpscares, ESC Settings)
+# Modular subsystems (Lore Props, Blackout/Jumpscares, ESC Settings, Chronicle Diary)
 var lore_props: LorePropsManager
 var micro_scares: MicroScaresManager
 var settings_menu: SettingsMenu
+var chronicle_book: ChronicleBook
 var moon_light: DirectionalLight3D
 var farm_lights: Array[OmniLight3D] = []
 var map_root_node: Node3D = null
@@ -136,7 +138,8 @@ func _ready() -> void:
 
 	hud = GameHUD.new()
 	add_child(hud)
-	hud.play_pressed.connect(_on_start_new_game)
+	hud.play_pressed.connect(_on_play_button_pressed)
+	hud.prologue_continue_pressed.connect(_on_start_new_game)
 	hud.retry_night_pressed.connect(_on_retry_current_night)
 	hud.quit_pressed.connect(func(): get_tree().quit())
 
@@ -179,6 +182,19 @@ func _ready() -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	)
 	settings_menu.quit_requested.connect(func(): get_tree().quit())
+
+	chronicle_book = ChronicleBook.new()
+	add_child(chronicle_book)
+	chronicle_book.setup()
+	hud.set_chronicle_status(chronicle_book.is_unlocked(), chronicle_book.get_unlocked_count())
+	hud.chronicle_pressed.connect(func():
+		if chronicle_book:
+			chronicle_book.open_book(state == GameState.ENDING)
+	)
+	chronicle_book.closed.connect(func():
+		if state == GameState.PLAYING or state == GameState.CHASE:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	)
 
 	hud.show_title()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -751,7 +767,18 @@ func _on_stalker_strike(attacker: SheepAgent) -> void:
 # ---------------------------------------------------------------------------
 # Game Flow: 5 Interconnected Nights
 # ---------------------------------------------------------------------------
+func _on_play_button_pressed() -> void:
+	if state == GameState.TITLE:
+		in_prologue = true
+		state = GameState.TRANSITION
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		hud.show_prologue()
+	else:
+		_on_start_new_game()
+
+
 func _on_start_new_game() -> void:
+	in_prologue = false
 	current_night = 1
 	fence_repaired = false
 	found_tack_note = false
@@ -785,6 +812,7 @@ func _on_retry_current_night() -> void:
 
 
 func _secret_skip_to_night(target_night: int) -> void:
+	in_prologue = false
 	_spawn_flock()
 	fence_repaired = (target_night >= 3)
 	found_tack_note = (target_night >= 4)
@@ -1208,8 +1236,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.keycode == KEY_ESCAPE:
 				settings_menu.close_menu()
 			return
-		# Secret test codes: press [1..5] anytime (Title / Playing / Ending) to jump directly to Night 1..5!
-		if state == GameState.TITLE or state == GameState.PLAYING or state == GameState.ENDING:
+		if chronicle_book and chronicle_book.is_open():
+			if event.keycode == KEY_ESCAPE or event.keycode == KEY_B:
+				chronicle_book.close_book()
+			return
+		if (state == GameState.PLAYING or state == GameState.TITLE or state == GameState.ENDING) and event.keycode == KEY_B:
+			if chronicle_book and chronicle_book.is_unlocked():
+				_cancel_hold()
+				chronicle_book.open_book(state == GameState.ENDING)
+			elif state == GameState.PLAYING:
+				hud.show_subtitle("Your Diary Book unlocks after reaching any Ending on Night 5.", 3.5)
+			return
+		# Secret test codes: press [1..5] anytime (Title / Prologue / Playing / Ending) to jump directly to Night 1..5!
+		if state == GameState.TITLE or state == GameState.PLAYING or state == GameState.ENDING or in_prologue:
 			var shortcut_night := 0
 			match event.keycode:
 				KEY_1, KEY_KP_1: shortcut_night = 1
@@ -1220,7 +1259,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if shortcut_night > 0:
 				_secret_skip_to_night(shortcut_night)
 				return
-	if settings_menu and settings_menu.is_open():
+		if in_prologue and (event.keycode == KEY_SPACE or event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER or event.keycode == KEY_E):
+			_on_start_new_game()
+			return
+	if (settings_menu and settings_menu.is_open()) or (chronicle_book and chronicle_book.is_open()):
 		return
 	if state == GameState.PLAYING or state == GameState.CHASE:
 		if event is InputEventMouseMotion:
@@ -1288,6 +1330,13 @@ func _get_journal_flags() -> Dictionary:
 	}
 
 
+func _process(_delta: float) -> void:
+	if audio:
+		var book_open: bool = chronicle_book != null and chronicle_book.is_open()
+		var bgm_on: bool = (state == GameState.TITLE or state == GameState.ENDING or in_prologue or book_open)
+		audio.set_menu_music_active(bgm_on)
+
+
 func _physics_process(delta: float) -> void:
 	# Smooth door animations
 	var target_barn_blend: float = 1.0 if barn_locked else 0.0
@@ -1314,7 +1363,7 @@ func _physics_process(delta: float) -> void:
 				if s.is_dying_true_form:
 					s.update_ai(delta, player.global_position, -camera.global_transform.basis.z, s.global_position, sheep_list, lantern_on)
 		return
-	if settings_menu and settings_menu.is_open():
+	if (settings_menu and settings_menu.is_open()) or (chronicle_book and chronicle_book.is_open()):
 		return
 
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -1938,18 +1987,26 @@ func _fire_rifle() -> void:
 	_trigger_wrong_shot_monster_attack(null)
 
 
+func _unlock_chronicle_ending(ending_id: int) -> void:
+	if chronicle_book:
+		var clues: Array = lore_props.discovered.keys() if lore_props else []
+		chronicle_book.unlock_ending(ending_id, clues)
+		hud.set_chronicle_status(chronicle_book.is_unlocked(), chronicle_book.get_unlocked_count())
+
+
 func _trigger_ending_1(changeling: SheepAgent) -> void:
 	state = GameState.TRANSITION
 	changeling.trigger_true_form_death()
 	audio.play_sfx("monster_screech", -1.0)
 	camera_shake = 0.35
-	hud.show_subtitle("THE WOOL TEARS OPEN — THE CHANGELING SHRIEKS AND COLLAPSES INTO ASH!", 4.2)
+	hud.show_subtitle("THE WOOL TEARS OPEN — THE CHANGELING SHRIEKS AND CRASHES DEAD TO THE FLOOR!", 4.2)
 	await get_tree().create_timer(3.8).timeout
 	state = GameState.ENDING
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_unlock_chronicle_ending(1)
 	hud.show_ending(
 		"ENDING 1 — SURVIVOR (TRUE ENDING)",
-		"Your single shot tore straight through the stolen fleece.\nWith an inhuman shriek, the tall antlered frame collapsed into frozen ash.\n\nAt dawn you poured kerosene across Bram's barn and walked down the mountain alive.\nHalfway down the pass, your hand brushed something cold inside your coat pocket:\na small brass ear-tag engraved '#08'.",
+		"Your single shot tore straight through the stolen fleece.\nWith an inhuman shriek, the tall antlered creature collapsed lifeless across the barn straw.\n\nAt dawn you poured kerosene across Bram's barn and walked down the mountain alive.\nHalfway down the pass, your hand brushed something cold inside your coat pocket:\na small brass ear-tag engraved '#08'.",
 		false
 	)
 
@@ -1997,6 +2054,7 @@ func _on_monster_caught_player() -> void:
 	await get_tree().create_timer(1.15).timeout
 	state = GameState.ENDING
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_unlock_chronicle_ending(2)
 	hud.show_ending(
 		"ENDING 2 — GUILT (BAD ENDING)",
 		"Your last cartridge was wasted on an innocent sheep.\nIt didn't kill you quickly — it waited until your leather boots froze off in the snow,\nleaving two bare human tracks leading back into the dark pines.",
@@ -2012,6 +2070,7 @@ func _trigger_ending_3() -> void:
 	audio.play_sfx("sheep_baa_mimic", -2.0, 0.82)
 	state = GameState.ENDING
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_unlock_chronicle_ending(3)
 	hud.show_ending(
 		"ENDING 3 — THE NEXT VESSEL (BAD ENDING)",
 		"\"So cold... lend me your skin...\"\n\nNext spring, a crooked letter arrived in the village below:\n'Keep the stove burning until I return. Count them twice. There are seven. — Bram.'\nWhen the new shepherd climbed the pass, eight sheep stood waiting.",
@@ -2038,6 +2097,7 @@ func _trigger_ending_4_barricaded() -> void:
 	await get_tree().create_timer(2.2).timeout
 	state = GameState.ENDING
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_unlock_chronicle_ending(4)
 	hud.show_ending(
 		"ENDING 4 — BARRICADED (SECRET ENDING)",
 		"Heavy claws slammed against the cabin planks seconds after you dropped the bolt.\nAll night long, a voice identical to YOUR OWN whispered outside the shuttered window:\n'Open the door... it's cold out here... let me wear it...'\n\nAt dawn, only seven frozen tracks led into the pines — and a bare pair waited by the door.",

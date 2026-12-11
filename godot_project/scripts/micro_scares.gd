@@ -180,16 +180,16 @@ func start_blackout() -> void:
 	blackout_active = true
 	blackout_triggered_tonight = true
 	stalker_active = true
-	stalker_retreat_timer = 3.5
+	stalker_retreat_timer = 2.2
 	stalker_banish_progress = 0.0
 	stalker_dark_grace = 0.0
-	stalker_telegraph_cd = 1.5
+	stalker_telegraph_cd = 0.5
 
-	_apply_pitch_blackout(0.014, 0.008, 0.105)
+	_apply_pitch_blackout(0.016, 0.010, 0.088)
 
 	audio.play_sfx("power_down", 1.0)
 	audio.play_sfx("horror_sting", -2.0, 0.86)
-	hud.show_subtitle("BLACKOUT!! EVERY LAMP IN THE VALLEY JUST DIED — FIND 2 CLUES & RELIGHT THE STOVE! DON'T LET IT CREEP UP IN THE DARK!", 7.5)
+	hud.show_subtitle("BLACKOUT!! EVERY LAMP JUST DIED — RELIGHT STOVE & FIND CLUES! KEEP LANTERN [F] ON & SHINE AT BREATHING BEHIND YOU!", 7.5)
 	blackout_started.emit()
 
 
@@ -283,7 +283,7 @@ func end_blackout(night: int) -> void:
 
 func get_lantern_range_override(is_zooming: bool) -> float:
 	if blackout_active:
-		return 10.5 if is_zooming else 7.8
+		return 13.5 if is_zooming else 10.2
 	if n4_escape_active:
 		return 14.5 if is_zooming else 11.5
 	if night5_blackout_active:
@@ -325,7 +325,7 @@ func tick(delta: float, night: int, is_playing: bool, player_pos: Vector3, playe
 		if stove_lit and dark_progress >= 3 and (barn_locked or player_pos.z > -18.5):
 			end_blackout(night)
 		else:
-			extra_shake = maxf(extra_shake, _update_blackout_stalker(delta, player_pos, player_fwd, lantern_on))
+			extra_shake = maxf(extra_shake, _update_blackout_stalker(delta, player_pos, player_fwd, lantern_on, barn_locked))
 
 	# --- 1B. NIGHT 4 TRAPPED BARN ESCAPE TRIGGER & CHASE ---
 	if night == 4 and has_rifle_key and not n4_escape_triggered:
@@ -352,14 +352,36 @@ func tick(delta: float, night: int, is_playing: bool, player_pos: Vector3, playe
 
 
 func maybe_play_unseen_whisper(night: int) -> void:
-	if night < 2 or whisper_cooldown > 0.0 or jumpscare_running:
+	if night < 2 or whisper_cooldown > 0.0 or jumpscare_running or blackout_active or n4_escape_active:
 		return
 	if randf() < 0.38:
 		whisper_cooldown = 18.0
 		hud.show_subtitle(WHISPERS[randi() % WHISPERS.size()], 2.4)
 
 
-func _update_blackout_stalker(delta: float, player_pos: Vector3, player_fwd: Vector3, lantern_on: bool) -> float:
+func _walls_block_between(pos_a: Vector3, pos_b: Vector3, barn_locked: bool) -> bool:
+	# Back Tack Room solid partition wall at Z = -19.5 (doorway open at |x| <= 0.72)
+	if (pos_a.z < -19.5) != (pos_b.z < -19.5):
+		var dz: float = pos_b.z - pos_a.z
+		if absf(dz) > 0.001:
+			var t: float = clampf((-19.5 - pos_a.z) / dz, 0.0, 1.0)
+			var cross_x: float = lerpf(pos_a.x, pos_b.x, t)
+			if absf(cross_x) > 0.72 or (absf(pos_a.x) > 1.35 and absf(pos_b.x) > 0.25):
+				return true
+	# Barn Front Wall / Doors at Z = -2.0 (solid if barn_locked or |x| > 1.25)
+	if (pos_a.z < -2.0) != (pos_b.z < -2.0):
+		if barn_locked:
+			return true
+		var dz2: float = pos_b.z - pos_a.z
+		if absf(dz2) > 0.001:
+			var t2: float = clampf((-2.0 - pos_a.z) / dz2, 0.0, 1.0)
+			var cross_x2: float = lerpf(pos_a.x, pos_b.x, t2)
+			if absf(cross_x2) > 1.25:
+				return true
+	return false
+
+
+func _update_blackout_stalker(delta: float, player_pos: Vector3, player_fwd: Vector3, lantern_on: bool, barn_locked: bool = false) -> float:
 	if stalker_node == null:
 		return 0.0
 
@@ -374,52 +396,72 @@ func _update_blackout_stalker(delta: float, player_pos: Vector3, player_fwd: Vec
 		_spawn_stalker_in_shadow(player_pos, player_fwd)
 		return 0.0
 
-	var to_stalker: Vector3 = stalker_node.global_position - player_pos
+	var spos: Vector3 = stalker_node.global_position
+	var to_stalker: Vector3 = spos - player_pos
 	to_stalker.y = 0.0
 	var dist := to_stalker.length()
 	var dir_to_stalker := to_stalker / maxf(dist, 0.01)
 	var look_dot := Vector2(player_fwd.x, player_fwd.z).normalized().dot(Vector2(dir_to_stalker.x, dir_to_stalker.z))
+	var wall_blocked := _walls_block_between(player_pos, spos, barn_locked)
 
-	# Stalker always faces the player eerily
-	var face_yaw := atan2(player_pos.x - stalker_node.global_position.x, player_pos.z - stalker_node.global_position.z)
 	# Note: changeling_true.glb forward is -Z in Godot -> atan2(-dx, -dz)
-	stalker_node.rotation.y = atan2(-(player_pos.x - stalker_node.global_position.x), -(player_pos.z - stalker_node.global_position.z))
+	stalker_node.rotation.y = atan2(-(player_pos.x - spos.x), -(player_pos.z - spos.z))
 
-	# Counterplay: Shine active lantern directly at it!
-	var shining_at_it := lantern_on and look_dot > 0.62 and dist < 8.6
+	# Counterplay: Shine active lantern directly onto it inside the bright beam hotspot (< 4.8m) so you clearly see it!
+	var shining_at_it := not wall_blocked and lantern_on and look_dot > 0.78 and dist < 4.8
 	if shining_at_it:
 		stalker_banish_progress += delta
-		# Subtle shudder when caught in lantern beam
-		stalker_node.position.x += randf_range(-0.04, 0.04)
-		if stalker_banish_progress >= 0.34:
+		# Shudder right in the lantern beam so player clearly sees the tall horned silhouette!
+		stalker_node.position.x += randf_range(-0.045, 0.045)
+		stalker_node.position.y = 0.05 + randf_range(0.0, 0.05)
+		if stalker_banish_progress >= 0.55:
 			stalker_banish_progress = 0.0
-			stalker_retreat_timer = randf_range(9.0, 12.5)
+			stalker_retreat_timer = randf_range(5.5, 7.5)
 			stalker_node.visible = false
 			stalker_node.position = Vector3(0, -50, 0)
-			audio.play_sfx("horror_sting", -7.0, 1.18)
-			hud.show_subtitle("Your lantern caught it in the dark — it recoiled back into the shadows!", 3.2)
+			audio.play_sfx("horror_sting", -6.0, 1.18)
+			hud.show_subtitle("Your lantern caught it in the dark — it shrieked and recoiled into the shadows!", 3.5)
 			return 0.14
-		return 0.05
+		return 0.06
 	else:
-		stalker_banish_progress = maxf(0.0, stalker_banish_progress - delta * 2.0)
+		stalker_banish_progress = maxf(0.0, stalker_banish_progress - delta * 1.5)
 
-	# Creep closer when not directly illuminated! Faster if player turns off lantern!
-	var creep_spd := 2.85 if not lantern_on else (1.45 if look_dot > 0.35 else 2.05)
-	var move_dir := -dir_to_stalker
-	stalker_node.position.x = clampf(stalker_node.position.x + move_dir.x * creep_spd * delta, -17.8, 17.8)
-	stalker_node.position.z = clampf(stalker_node.position.z + move_dir.z * creep_spd * delta, -23.2, 23.0)
+	# Funnel cleanly through doorways around Z = -19.5 (Tack Room) & Z = -2.0 (Barn doors)
+	var nav_target: Vector3 = player_pos
+	if (spos.z < -19.5) != (player_pos.z < -19.5):
+		nav_target = Vector3(0.0, 0.05, -20.3 if spos.z >= -19.5 else -18.7)
+	elif (spos.z < -2.0) != (player_pos.z < -2.0) and (wall_blocked or absf(spos.x) > 0.95):
+		nav_target = Vector3(0.0, 0.05, -1.5 if spos.z < -2.0 else -2.5)
+
+	# Stride swiftly down the aisle or behind walls; creep cautiously inside visible range
+	var creep_spd := 2.95 if not lantern_on else (2.85 if (wall_blocked or dist > 6.5) else (1.55 if look_dot > 0.45 else 2.15))
+	var to_nav: Vector3 = nav_target - spos
+	to_nav.y = 0.0
+	var nav_dist := to_nav.length()
+	if nav_dist > 0.05:
+		var move_dir := to_nav / nav_dist
+		var next_x := clampf(stalker_node.position.x + move_dir.x * creep_spd * delta, -17.8, 17.8)
+		var next_z := clampf(stalker_node.position.z + move_dir.z * creep_spd * delta, -23.2, 23.0)
+		# Prevent walking straight through solid Z = -19.5 Tack Room partition wall
+		if ((stalker_node.position.z >= -19.5 and next_z < -19.5) or (stalker_node.position.z < -19.5 and next_z >= -19.5)) and absf(next_x) > 0.80:
+			next_z = -19.35 if stalker_node.position.z >= -19.5 else -19.65
+		# Prevent walking straight through Barn Front Wall (or closed Barn doors) at Z = -2.0
+		if ((stalker_node.position.z >= -2.0 and next_z < -2.0) or (stalker_node.position.z < -2.0 and next_z >= -2.0)) and (barn_locked or absf(next_x) > 1.15):
+			next_z = -1.85 if stalker_node.position.z >= -2.0 else -2.15
+		stalker_node.position.x = next_x
+		stalker_node.position.z = next_z
 	stalker_node.position.y = 0.05 + absf(sin(flicker_clock * 9.0)) * 0.06
 
 	# Telegraph breathing / steps as it closes in
 	stalker_telegraph_cd -= delta
-	if dist < 10.5 and stalker_telegraph_cd <= 0.0:
-		stalker_telegraph_cd = clampf(dist * 0.32, 1.3, 3.2)
-		audio.play_3d("sheep_baa_mimic", stalker_node.global_position + Vector3(0, 1.5, 0), -4.0, 0.88)
-		if dist < 6.5:
+	if dist < 11.5 and stalker_telegraph_cd <= 0.0:
+		stalker_telegraph_cd = clampf(dist * 0.28, 1.15, 2.8)
+		audio.play_3d("stalker_breath", stalker_node.global_position + Vector3(0, 1.5, 0), -1.5, randf_range(0.92, 1.06))
+		if dist < 6.8:
 			hud.show_subtitle("Something is breathing right behind you in the dark! Turn and shine your lantern [F]!", 2.5)
 
-	# Check lethal ambush conditions!
-	if not lantern_on and dist < 3.4:
+	# Check lethal ambush conditions (NEVER kill through solid walls!)
+	if not wall_blocked and not lantern_on and dist < 3.2:
 		stalker_dark_grace += delta
 		if stalker_dark_grace > 1.25:
 			_trigger_jumpscare_death()
@@ -427,7 +469,7 @@ func _update_blackout_stalker(delta: float, player_pos: Vector3, player_fwd: Vec
 	else:
 		stalker_dark_grace = maxf(0.0, stalker_dark_grace - delta)
 
-	if dist < 1.80:
+	if not wall_blocked and dist < 1.65:
 		_trigger_jumpscare_death()
 		return 0.85
 
@@ -437,29 +479,49 @@ func _update_blackout_stalker(delta: float, player_pos: Vector3, player_fwd: Vec
 func _spawn_stalker_in_shadow(player_pos: Vector3, player_fwd: Vector3) -> void:
 	if stalker_node == null:
 		return
-	# Spawn 10.5..13.5m behind player inside playable Barn or Yard
-	var back_dir := Vector2(-player_fwd.x, -player_fwd.z).normalized()
-	if back_dir.length_squared() < 0.01:
-		back_dir = Vector2(0, 1)
-	var ang := randf_range(-0.65, 0.65)
-	var rot_dir := Vector2(
-		back_dir.x * cos(ang) - back_dir.y * sin(ang),
-		back_dir.x * sin(ang) + back_dir.y * cos(ang)
-	)
-	var dist := randf_range(10.0, 13.0)
-	var sx := player_pos.x + rot_dir.x * dist
-	var sz := player_pos.z + rot_dir.y * dist
-	if player_pos.z < -2.0:
-		# Inside Barn/Tack Room
-		sx = clampf(sx, -7.0, 7.0)
-		sz = clampf(sz, -22.5, -3.2)
+	var sx := 0.0
+	var sz := -10.5
+	if player_pos.z < -18.2:
+		# Player is inside (or entering) the small Back Tack Room -> spawn right down the central Barn aisle so it steps visibly into doorway!
+		sx = randf_range(-1.8, 1.8)
+		sz = clampf(player_pos.z + randf_range(8.0, 10.5), -16.2, -9.0)
+	elif player_pos.z < -2.0:
+		# Inside main Barn (never clamp into tiny Tack Room Z < -18.5!)
+		var back_dir := Vector2(-player_fwd.x, -player_fwd.z).normalized()
+		if back_dir.length_squared() < 0.01:
+			back_dir = Vector2(0, 1)
+		var ang := randf_range(-0.55, 0.55)
+		var rot_dir := Vector2(
+			back_dir.x * cos(ang) - back_dir.y * sin(ang),
+			back_dir.x * sin(ang) + back_dir.y * cos(ang)
+		)
+		var dist := randf_range(10.0, 13.0)
+		sx = clampf(player_pos.x + rot_dir.x * dist, -6.8, 6.8)
+		sz = clampf(player_pos.z + rot_dir.y * dist, -18.2, -3.4)
+		# If clamping near a Barn wall pulled spawn < 8.0m away, push it to the opposite open end of Barn!
+		if Vector2(sx - player_pos.x, sz - player_pos.z).length() < 8.0:
+			sz = -4.2 if player_pos.z < -11.0 else -17.5
+			sx = clampf(-player_pos.x * 0.6, -5.5, 5.5)
 	else:
-		sx = clampf(sx, -16.5, 16.5)
-		sz = clampf(sz, -1.0, 18.0)
+		# Outdoors in yard
+		var back_dir_y := Vector2(-player_fwd.x, -player_fwd.z).normalized()
+		if back_dir_y.length_squared() < 0.01:
+			back_dir_y = Vector2(0, 1)
+		var ang_y := randf_range(-0.65, 0.65)
+		var rot_y := Vector2(
+			back_dir_y.x * cos(ang_y) - back_dir_y.y * sin(ang_y),
+			back_dir_y.x * sin(ang_y) + back_dir_y.y * cos(ang_y)
+		)
+		var dist_y := randf_range(10.5, 13.5)
+		sx = clampf(player_pos.x + rot_y.x * dist_y, -16.5, 16.5)
+		sz = clampf(player_pos.z + rot_y.y * dist_y, -1.0, 17.5)
+		if Vector2(sx - player_pos.x, sz - player_pos.z).length() < 8.5:
+			sx = clampf(player_pos.x + (11.0 if player_pos.x < 0.0 else -11.0), -16.0, 16.0)
+			sz = clampf(player_pos.z + (-10.0 if player_pos.z > 8.5 else 10.0), 0.0, 17.0)
 
 	stalker_node.position = Vector3(sx, 0.05, sz)
 	stalker_node.visible = true
-	stalker_telegraph_cd = 0.6
+	stalker_telegraph_cd = 0.15
 
 
 func _update_night4_escape(delta: float, player_pos: Vector3, player_fwd: Vector3, lantern_on: bool) -> float:
@@ -522,7 +584,7 @@ func _update_night4_escape(delta: float, player_pos: Vector3, player_fwd: Vector
 		stalker_telegraph_cd = 1.05 if n4_door_pried else 1.45
 		audio.play_3d("step_wood" if player_pos.z < -2.0 else "step_snow", stalker_node.global_position, -3.5, 0.72)
 		if player_dist < 7.5:
-			audio.play_3d("sheep_baa_mimic", stalker_node.global_position + Vector3(0, 1.5, 0), -5.0, 0.86)
+			audio.play_3d("stalker_breath", stalker_node.global_position + Vector3(0, 1.5, 0), -2.0, randf_range(0.90, 1.05))
 
 	if player_dist < 1.65:
 		_trigger_jumpscare_death(

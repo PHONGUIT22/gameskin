@@ -8,8 +8,8 @@ class_name SettingsMenu
 signal closed
 signal quit_requested
 
-var ui_font: SystemFont
-var title_font: SystemFont
+var ui_font: Font
+var title_font: Font
 var world_env: WorldEnvironment
 
 var root_rect: ColorRect
@@ -30,14 +30,16 @@ func setup(env_ref: WorldEnvironment) -> void:
 		world_env.environment.adjustment_enabled = true
 		world_env.environment.adjustment_brightness = brightness_mult
 
-	ui_font = SystemFont.new()
-	ui_font.font_names = PackedStringArray(["Verdana", "Tahoma", "Sans-Serif"])
-	ui_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-
-	title_font = SystemFont.new()
-	title_font.font_names = PackedStringArray(["Verdana", "Tahoma", "Sans-Serif"])
-	title_font.font_weight = 700
-	title_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	var loaded_font: Font = load("res://assets/fonts/SpecialElite.ttf")
+	if loaded_font:
+		ui_font = loaded_font
+		title_font = loaded_font
+	else:
+		var fb := SystemFont.new()
+		fb.font_names = PackedStringArray(["Verdana", "Tahoma", "Sans-Serif"])
+		fb.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		ui_font = fb
+		title_font = fb
 
 	_build_ui()
 
@@ -79,7 +81,7 @@ func _build_ui() -> void:
 	vbox.add_theme_constant_override("separation", 14)
 	root_rect.add_child(vbox)
 
-	var hdr := _make_lbl("PAUSED — SETTINGS", 26, true)
+	var hdr := _make_lbl("PAUSED — SETTINGS", 32, true)
 	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(hdr)
 
@@ -90,53 +92,53 @@ func _build_ui() -> void:
 	# 1. Mouse Sensitivity
 	var row_sens := HBoxContainer.new()
 	row_sens.alignment = BoxContainer.ALIGNMENT_CENTER
-	row_sens.add_theme_constant_override("separation", 18)
+	row_sens.add_theme_constant_override("separation", 20)
 	vbox.add_child(row_sens)
-	var b_s_dn := _make_btn("[ - ]", 16)
+	var b_s_dn := _make_btn("[ - ]", 21)
 	b_s_dn.pressed.connect(func(): _change_sens(-0.2))
 	row_sens.add_child(b_s_dn)
-	sens_label = _make_lbl("MOUSE SENSITIVITY: 1.0x", 16)
-	sens_label.custom_minimum_size = Vector2(280, 0)
+	sens_label = _make_lbl("MOUSE SENSITIVITY: 1.0x", 21)
+	sens_label.custom_minimum_size = Vector2(360, 0)
 	sens_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row_sens.add_child(sens_label)
-	var b_s_up := _make_btn("[ + ]", 16)
+	var b_s_up := _make_btn("[ + ]", 21)
 	b_s_up.pressed.connect(func(): _change_sens(0.2))
 	row_sens.add_child(b_s_up)
 
 	# 2. Master Volume
 	var row_vol := HBoxContainer.new()
 	row_vol.alignment = BoxContainer.ALIGNMENT_CENTER
-	row_vol.add_theme_constant_override("separation", 18)
+	row_vol.add_theme_constant_override("separation", 20)
 	vbox.add_child(row_vol)
-	var b_v_dn := _make_btn("[ - ]", 16)
+	var b_v_dn := _make_btn("[ - ]", 21)
 	b_v_dn.pressed.connect(func(): _change_vol(-3.0))
 	row_vol.add_child(b_v_dn)
-	vol_label = _make_lbl("MASTER VOLUME: 100%", 16)
-	vol_label.custom_minimum_size = Vector2(280, 0)
+	vol_label = _make_lbl("MASTER VOLUME: 100%", 21)
+	vol_label.custom_minimum_size = Vector2(360, 0)
 	vol_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row_vol.add_child(vol_label)
-	var b_v_up := _make_btn("[ + ]", 16)
+	var b_v_up := _make_btn("[ + ]", 21)
 	b_v_up.pressed.connect(func(): _change_vol(3.0))
 	row_vol.add_child(b_v_up)
 
 	# 3. Brightness
 	var row_br := HBoxContainer.new()
 	row_br.alignment = BoxContainer.ALIGNMENT_CENTER
-	row_br.add_theme_constant_override("separation", 18)
+	row_br.add_theme_constant_override("separation", 20)
 	vbox.add_child(row_br)
-	var b_b_dn := _make_btn("[ - ]", 16)
+	var b_b_dn := _make_btn("[ - ]", 21)
 	b_b_dn.pressed.connect(func(): _change_bright(-0.10))
 	row_br.add_child(b_b_dn)
-	bright_label = _make_lbl("BRIGHTNESS: 100%", 16)
-	bright_label.custom_minimum_size = Vector2(280, 0)
+	bright_label = _make_lbl("BRIGHTNESS: 100%", 21)
+	bright_label.custom_minimum_size = Vector2(360, 0)
 	bright_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row_br.add_child(bright_label)
-	var b_b_up := _make_btn("[ + ]", 16)
+	var b_b_up := _make_btn("[ + ]", 21)
 	b_b_up.pressed.connect(func(): _change_bright(0.10))
 	row_br.add_child(b_b_up)
 
 	# 4. Fullscreen toggle
-	fs_btn = _make_btn("FULLSCREEN: OFF  [F11]", 16)
+	fs_btn = _make_btn("FULLSCREEN: OFF  [F11]", 21)
 	fs_btn.pressed.connect(_toggle_fullscreen)
 	vbox.add_child(fs_btn)
 
@@ -144,11 +146,11 @@ func _build_ui() -> void:
 	sp2.custom_minimum_size = Vector2(0, 14)
 	vbox.add_child(sp2)
 
-	var btn_resume := _make_btn("[ RESUME GAME ]", 20)
+	var btn_resume := _make_btn("[ RESUME GAME ]", 26)
 	btn_resume.pressed.connect(func(): close_menu())
 	vbox.add_child(btn_resume)
 
-	var btn_quit := _make_btn("[ QUIT GAME ]", 16)
+	var btn_quit := _make_btn("[ QUIT GAME ]", 21)
 	btn_quit.pressed.connect(func(): quit_requested.emit())
 	vbox.add_child(btn_quit)
 

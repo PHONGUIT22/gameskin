@@ -5,9 +5,11 @@ var streams: Dictionary = {}
 var wind_player: AudioStreamPlayer
 var roomtone_player: AudioStreamPlayer
 var fire_player: AudioStreamPlayer3D
+var menu_player: AudioStreamPlayer
 
 var _target_wind_db: float = -14.0
 var _target_roomtone_db: float = -80.0
+var _menu_music_active: bool = false
 
 const SOUND_FILES := {
 	"wind_loop": "res://assets/audio/wind_loop.wav",
@@ -29,6 +31,8 @@ const SOUND_FILES := {
 	"power_down": "res://assets/audio/power_down.wav",
 	"horror_sting": "res://assets/audio/horror_sting.wav",
 	"door_slam": "res://assets/audio/door_slam.wav",
+	"stalker_breath": "res://assets/audio/stalker_breath.wav",
+	"menu_theme": "res://assets/audio/menu_theme.wav",
 }
 
 
@@ -37,7 +41,7 @@ func _ready() -> void:
 		var path: String = SOUND_FILES[key]
 		if ResourceLoader.exists(path):
 			var s = load(path)
-			if s is AudioStreamWAV and (key.ends_with("_loop") or key == "barn_roomtone"):
+			if s is AudioStreamWAV and (key.ends_with("_loop") or key == "barn_roomtone" or key == "menu_theme"):
 				s.loop_mode = AudioStreamWAV.LOOP_FORWARD
 				s.loop_end = int(s.get_length() * s.mix_rate)
 			streams[key] = s
@@ -64,6 +68,35 @@ func _ready() -> void:
 	if streams.has("fire_loop"):
 		fire_player.stream = streams["fire_loop"]
 		fire_player.play()
+
+	menu_player = AudioStreamPlayer.new()
+	menu_player.volume_db = -80.0
+	add_child(menu_player)
+	if streams.has("menu_theme"):
+		menu_player.stream = streams["menu_theme"]
+
+
+func set_menu_music_active(active: bool) -> void:
+	if _menu_music_active == active:
+		return
+	_menu_music_active = active
+	if active and menu_player and menu_player.stream and not menu_player.playing:
+		menu_player.volume_db = -32.0
+		menu_player.play(0.0)
+
+
+func _process(delta: float) -> void:
+	if menu_player:
+		var target_menu_db := -12.0 if _menu_music_active else -80.0
+		var fade_spd := 22.0 if _menu_music_active else 65.0
+		menu_player.volume_db = move_toward(menu_player.volume_db, target_menu_db, delta * fade_spd)
+		if not _menu_music_active and menu_player.playing and menu_player.volume_db <= -78.0:
+			menu_player.stop()
+	if _menu_music_active:
+		if wind_player:
+			wind_player.volume_db = move_toward(wind_player.volume_db, -28.0, delta * 32.0)
+		if roomtone_player:
+			roomtone_player.volume_db = move_toward(roomtone_player.volume_db, -80.0, delta * 50.0)
 
 
 func set_stove_fire_lit(lit: bool) -> void:
